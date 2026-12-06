@@ -1,0 +1,17 @@
+id = "worldmap"
+name = "World Map"
+version = "0.8.0"
+description = "A full screen map of everything you have explored, kept between visits, with a minimap, cave layers, waypoints and PNG export. World Map by Px228-Da-Da; rewritten on the mod API by Zeropainter2386; built for Nightly 2026-12-04."
+authors = ["Px228-Da-Da", "Zeropainter2386"]
+license = "MIT"
+homepage = "https://github.com/Px228-Da-Da/horizon-worldmap"
+api = "0.2"
+side = "client"
+capabilities = ["registries"]
+
+# A native mod on the mod API alone: no [[native.mixin]] rows, so the launcher builds it without
+# the horizon-mixins tool. Pins from the 8c40222 (Nightly 2026-12-04) SDK's sdk.json.
+[native]
+game = "26.3"
+horizon = "8c402229c92778294e2a729623355f8427372a3c"
+mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"

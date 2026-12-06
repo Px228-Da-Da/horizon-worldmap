@@ -1,11 +1,10 @@
 // World Map core: the terrain the player has seen, kept between visits, and the
-// image drawn from it. It lives in the minimap's file to reuse its column scan
-// (`scan_tile`) and its map-item colours and shading. One cell per chunk the
+// image drawn from it. The column scan and the map-item colours and shading are in
+// `scan.rs` (the minimap's, read through the mod API). One cell per chunk the
 // player has had loaded, in layers: the surface, and cave layers (the floor
 // below a height, in slices of 16 blocks), on disk in 32 x 32 chunk regions.
-use super::{
-    BlockFacts, Layer, Palette, WALL, World, brightness, packed_rgba, ring_offsets, scan_tile,
-};
+use crate::log;
+use crate::scan::{Layer, Source, WALL, brightness, packed_rgba, ring_offsets, scan_tile};
 use std::{
     collections::{HashMap, HashSet},
     fs, io,
@@ -311,7 +310,6 @@ impl Tex {
 pub struct WorldMap {
     /// By layer, chunk x and chunk z.
     cells: HashMap<(i32, i32, i32), Box<Cell>>,
-    palette: Option<Palette>,
     /// Regions with cells not yet saved: layer, region x and z.
     dirty: HashSet<(i32, i32, i32)>,
     /// A cell changed since the image was composed.
@@ -336,11 +334,7 @@ pub struct WorldMap {
 impl WorldMap {
     /// Forget everything in memory (another world or dimension).
     pub fn clear(&mut self) {
-        let palette = self.palette.take();
-        *self = Self {
-            palette,
-            ..Self::default()
-        };
+        *self = Self::default();
     }
 
     /// Make the next `compose` draw again, whatever the view.
@@ -353,6 +347,7 @@ impl WorldMap {
         self.counts.get(&layer).copied().unwrap_or(0)
     }
 
+    #[allow(dead_code)]
     pub fn has_unsaved(&self) -> bool {
         !self.dirty.is_empty()
     }
@@ -368,7 +363,7 @@ impl WorldMap {
     /// nearest first, at most `limit`.
     pub fn pending(
         &self,
-        world: &World,
+        src: &mut dyn Source,
         center: (i32, i32),
         radius: i32,
         layer: i32,
@@ -378,7 +373,7 @@ impl WorldMap {
         for ring in 0..=radius {
             for (dx, dz) in ring_offsets(ring) {
                 let key = (center.0 + dx, center.1 + dz);
-                if world.chunks.contains_key(&key) && !self.cells.contains_key(&(layer, key.0, key.1))
+                if !self.cells.contains_key(&(layer, key.0, key.1)) && src.loaded(key.0, key.1)
                 {
                     out.push(key);
                     if out.len() >= limit {
@@ -396,17 +391,15 @@ impl WorldMap {
     /// shows). Returns how many.
     pub fn update(
         &mut self,
-        world: &World,
-        facts: &BlockFacts,
+        src: &mut dyn Source,
         center: (i32, i32),
         radius: i32,
         budget: Duration,
         cave: Option<(i32, i32)>,
         live: Option<(i32, i32)>,
     ) -> usize {
-        let palette = self.palette.get_or_insert_with(|| Palette::new(facts));
         let started = Instant::now();
-        let air = world.air.0;
+        let revision = src.revision();
         let mut layers = vec![(SURFACE, 0)];
         layers.extend(cave);
         // The live layer: the height of the player's head, and how far round them it reaches.
@@ -416,9 +409,9 @@ impl WorldMap {
         for ring in 0..=radius {
             for (dx, dz) in ring_offsets(ring) {
                 let key = (center.0 + dx, center.1 + dz);
-                let Some(chunk) = world.chunks.get(&key) else {
+                if !src.loaded(key.0, key.1) {
                     continue;
-                };
+                }
                 for &(layer, top) in &layers {
                     if layer == LIVE && ring > live_reach {
                         continue;
@@ -430,7 +423,7 @@ impl WorldMap {
                             // Read from disk: once. Changed since: only near the player.
                             c.revision == u64::MAX
                                 || (ring <= REFRESH_RING
-                                    && c.revision != world.revision
+                                    && c.revision != revision
                                     && c.scanned.elapsed() >= RESCAN_AFTER)
                                 || (layer == LIVE && c.head != top)
                         }
@@ -443,16 +436,18 @@ impl WorldMap {
                     } else {
                         Layer::Below(top)
                     };
-                    let tile = scan_tile(chunk, palette, air, what, world.revision);
+                    let Some(tile) = scan_tile(src, key.0, key.1, what) else {
+                        continue;
+                    };
                     // Block light at the top of each column: its own and the air above.
                     let mut glow = [0u8; 256];
                     for (i, g) in glow.iter_mut().enumerate() {
                         if tile.color[i] & !WALL == 0 {
                             continue;
                         }
-                        let (x, z) = ((i & 15) as i32, (i >> 4) as i32);
+                        let (x, z) = (key.0 * 16 + (i & 15) as i32, key.1 * 16 + (i >> 4) as i32);
                         let y = i32::from(tile.height[i]);
-                        *g = (chunk.light(x, y, z) & 15).max(chunk.light(x, y + 1, z) & 15);
+                        *g = (src.light(x, y, z) & 15).max(src.light(x, y + 1, z) & 15);
                     }
                     let different = self.cells.get(&id).is_none_or(|c| {
                         c.color != tile.color
@@ -1021,7 +1016,7 @@ impl WorldMap {
         if background {
             std::thread::spawn(move || {
                 if let Some(e) = write(jobs) {
-                    log::warn!("World Map: could not save the map: {e}");
+                    log::warn(&format!("World Map: could not save the map: {e}"));
                 }
             });
             Ok(taken)
