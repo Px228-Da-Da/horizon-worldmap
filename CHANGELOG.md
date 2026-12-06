@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.8.0
+
+- **On Horizon's mod API, no mixins**, for Horizon Nightly 2026-12-04 (`8c40222`). The mixin version no longer
+  builds on current Nightlies; this one is a plain `cargo horizon-mod` project in `mod/` and carries `uses.json`,
+  so the launcher also builds it on later Nightlies while the API items it uses stay the same.
+- The map, its files, the screen, waypoints, minimap, cave layers, `/wp` and sharing are the same code
+  (`core.rs` is now `src/map_core.rs`, `runtime.rs` is `src/runtime.rs`). What changed underneath:
+  - the terrain is read column by column through the API (`src/scan.rs`) with the map item's colour rules;
+  - the map is drawn from the mod's own dynamic texture, so it no longer shares the one mod image with other mods;
+  - settings are on the game's mod page, keys in Controls > Key Binds, and `/wp` is a game client command;
+  - a single player world's map is kept by its save folder (unique), not its name.
+- Tested on Nightly 2026-12-04 on a server: map, cave mode, minimap, waypoints in the world, `/wp`, PNG export.
+
 ## 0.7.1
 
 - **For Horizon Nightly `fdc87ae`** (2026-11-08), the newest: the same mod as 0.7.0, built and tried on it.

@@ -4,13 +4,10 @@
 // to the minimap's file); this module is the game side: the hooks' state, the
 // screen (drawn and driven through the mod screen hooks), the waypoints, and the
 // markers drawn in the world. Its helper files call into it.
-use super::Game;
-use horizon_client::{
-    hud::{HudBatch, MOD_IMAGE_SPRITE},
-    minimap::worldmap_core::{DAY, FULL, LIVE, SURFACE, WorldMap, cave_layer, layer_top},
-    mod_api::NativeScreenView,
-    text::{ClickEvent, Style, Text},
-};
+use super::{Game, HudBatch, MOD_IMAGE_SPRITE};
+use crate::log;
+use crate::map_core::{DAY, FULL, LIVE, SURFACE, WorldMap, cave_layer, layer_top};
+use mod_api::{ScreenView as NativeScreenView, Text};
 use std::{
     borrow::Cow,
     cell::RefCell,
@@ -186,7 +183,7 @@ fn menu_row_at(at: [f32; 2], width: f32, mouse: [f32; 2], rows: usize) -> Option
 
 /// A row of the waypoint list: a waypoint, or the heading of a group.
 enum ListRow {
-    Item(usize),
+    Waypoint(usize),
     Group(String),
 }
 
@@ -687,7 +684,7 @@ impl State {
         if let Some(dir) = &self.dir
             && let Err(e) = self.map.save_dirty(dir, usize::MAX, false)
         {
-            log::warn!("World Map: could not save the map: {e}");
+            log::warn(&format!("World Map: could not save the map: {e}"));
         }
         if self.wp_dirty {
             self.save_waypoints();
@@ -751,7 +748,7 @@ impl State {
             self.map.begin_load(d, near);
             self.log_read = true;
         }
-        log::info!("World Map: {key} {dim}: reading {} region files", self.map.loading().0);
+        log::info(&format!("World Map: {key} {dim}: reading {} region files", self.map.loading().0));
     }
 
     fn load_waypoints(&mut self) {
@@ -806,7 +803,7 @@ impl State {
             let _ = std::fs::create_dir_all(dir);
         }
         if let Err(e) = std::fs::write(path, self.waypoints_text()) {
-            log::warn!("World Map: could not save the waypoints: {e}");
+            log::warn(&format!("World Map: could not save the waypoints: {e}"));
         }
         let groups_file = path.with_file_name("groups.txt");
         if self.hidden_groups.is_empty() {
@@ -1369,7 +1366,7 @@ impl State {
             if let Some(base) = &self.base {
                 let near = ((self.cx.floor() as i32) >> 4, (self.cz.floor() as i32) >> 4);
                 self.other.begin_load(&base.join(next.replace(':', "_")), near);
-                log::info!("World Map: {next} shown, reading {} region files", self.other.loading().0);
+                log::info(&format!("World Map: {next} shown, reading {} region files", self.other.loading().0));
             }
         }
         self.map.invalidate();
@@ -1421,7 +1418,7 @@ impl State {
     fn list_rows(&self) -> Vec<ListRow> {
         let items = self.list_items();
         if items.iter().all(|&i| self.waypoints[i].group.is_empty()) {
-            return items.into_iter().map(ListRow::Item).collect();
+            return items.into_iter().map(ListRow::Waypoint).collect();
         }
         let mut groups: Vec<String> = items.iter().map(|&i| self.waypoints[i].group.clone()).collect();
         groups.sort_by_key(|g| (g.is_empty(), g.to_lowercase()));
@@ -1429,7 +1426,7 @@ impl State {
         let mut rows = Vec::new();
         for g in groups {
             rows.push(ListRow::Group(g.clone()));
-            rows.extend(items.iter().filter(|&&i| self.waypoints[i].group == g).map(|&i| ListRow::Item(i)));
+            rows.extend(items.iter().filter(|&&i| self.waypoints[i].group == g).map(|&i| ListRow::Waypoint(i)));
         }
         rows
     }
@@ -1846,8 +1843,8 @@ fn move_old_maps(key: &str) {
     let new = config.join("worldmap").join(key);
     if old.is_dir() && !new.exists() {
         match std::fs::rename(&old, &new) {
-            Ok(()) => log::info!("World Map: the maps made before are now {key}'s"),
-            Err(e) => log::warn!("World Map: could not move the old maps to {key}: {e}"),
+            Ok(()) => log::info(&format!("World Map: the maps made before are now {key}'s")),
+            Err(e) => log::warn(&format!("World Map: could not move the old maps to {key}: {e}")),
         }
     }
 }
@@ -1970,37 +1967,12 @@ fn world_folder(key: String, seed: i64) -> String {
 /// The world's folder name for the map files: a single player world by its name and seed,
 /// a friend's world by its seed, a server by its address.
 fn world_key(game: &Game<'_>) -> String {
-    let single_player = game
-        .integrated
-        .as_ref()
-        .map(|i| i.world_name.clone())
-        .filter(|name| !name.trim().is_empty())
-        .or_else(|| {
-            // A world run in the window itself: its level's name, else its folder's.
-            game.native_world_dir().map(|path| {
-                let level = game.level.name.to_string();
-                if !level.trim().is_empty() {
-                    return level;
-                }
-                path.file_name()
-                    .and_then(|n| n.to_str())
-                    .map(str::to_owned)
-                    .unwrap_or_default()
-            })
-        });
-    let raw = match single_player {
-        Some(name) => format!("sp-{name}"),
-        None => match game.native_client_state().and_then(|c| c.server_address) {
-            // A friend's world (Play with Friends) is reached through a tunnel on this
-            // computer, at an address that is the same for every friend: such a world is
-            // told apart by its seed instead.
-            Some(address) if is_loopback(&address) => match game.remote.as_ref() {
-                Some(remote) => format!("friend-{:x}", remote.hashed_seed),
-                None => format!("mp-{address}"),
-            },
-            Some(address) => format!("mp-{address}"),
-            None => "local".to_owned(),
-        },
+    // A single player world by its save folder (unique, unlike its name); a server by its
+    // address. The client has no seed to tell friends' worlds behind one tunnel apart.
+    let raw = match game.server() {
+        (Some(name), _) => format!("sp-{name}"),
+        (None, Some(address)) => format!("mp-{address}"),
+        (None, None) => "local".to_owned(),
     };
     // Letters of any language stay; what a file name cannot have goes.
     let clean: String = raw
@@ -2061,19 +2033,8 @@ fn biome_line(game: &Game<'_>, s: &State, x: i32, z: i32) -> String {
     let mut parts: Vec<String> = Vec::new();
     if !s.viewing_other() {
         let y = s.ground_y(x, z).unwrap_or(s.player.1 as i32);
-        let at = horizon_core::geometry::Vec3::new(
-            f64::from(x) + 0.5,
-            f64::from(y),
-            f64::from(z) + 0.5,
-        );
-        if let Some(id) = game.biome_name_at(at) {
-            let key = format!("biome.{}", id.replacen(':', ".", 1));
-            let name = horizon_client::lang::get(&key);
-            parts.push(if name == key {
-                id.trim_start_matches("minecraft:").replace('_', " ")
-            } else {
-                name
-            });
+        if let Some(name) = game.biome_name_at([x, y, z]) {
+            parts.push(name);
         }
     }
     match s.view_dim_id() {
@@ -2257,19 +2218,27 @@ impl Settings {
     fn read(game: &Game<'_>) -> Self {
         let mut out = Self::default();
         for (i, (key, _)) in SETTINGS.iter().enumerate() {
-            if let Some(value) = game.native_setting(ID, key) {
-                out.set(i, value.trim() != "false");
+            if let Some(on) = game.h().setting_bool(key) {
+                out.set(i, on);
             }
         }
-        let number = |key: &str, max: usize, default: u8| {
-            game.native_setting(ID, key)
-                .and_then(|v| v.trim().parse::<usize>().ok())
-                .map_or(default, |v| v.min(max) as u8)
+        let choice = |key: &str, max: usize, default: u8| {
+            game.h().setting_choice(key).map_or(default, |v| (v as usize).min(max) as u8)
         };
-        out.corner = number("minimap_corner", MINI_CORNERS.len() - 1, out.corner);
-        out.size = number("minimap_size", MINI_SIZES.len() - 1, out.size);
+        out.corner = choice("minimap_corner", MINI_CORNERS.len() - 1, out.corner);
+        out.size = choice("minimap_size", MINI_SIZES.len() - 1, out.size);
         out
     }
+}
+
+/// The settings again, after a change on the mod's page (Options > Mods > World Map).
+pub fn reload_settings(game: &Game<'_>) {
+    let read = Settings::read(game);
+    with(|s| {
+        s.settings = read;
+        s.settings_loaded = true;
+        s.slot = 0;
+    });
 }
 
 /// How light the sky is at a time of day: 0 at midnight to `DAY` at noon, by the way the game
@@ -2286,6 +2255,12 @@ fn sky_level(day_time: i64) -> u8 {
 
 // -- Hooks ---------------------------------------------------------------------
 
+/// When the mod started: the scan's revision counts from it.
+fn born() -> Instant {
+    static BORN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    *BORN.get_or_init(Instant::now)
+}
+
 /// Every frame: scan around the player, save now and then, and while the map
 /// is open draw its image and upload it when it changed.
 pub fn frame(game: &mut Game<'_>) {
@@ -2293,7 +2268,7 @@ pub fn frame(game: &mut Game<'_>) {
         return;
     }
     // Dead: a waypoint where they were last alive.
-    let dead = game.screen == super::Screen::Dead;
+    let dead = game.native_dead();
     if dead {
         with(State::on_death);
     } else {
@@ -2303,10 +2278,7 @@ pub fn frame(game: &mut Game<'_>) {
         with(State::leave);
         return;
     };
-    if game.title.is_some() {
-        return;
-    }
-    RU.store(game.settings.language.starts_with("ru"), Ordering::Relaxed);
+    RU.store(game.language().starts_with("ru"), Ordering::Relaxed);
     if !with(|s| s.settings_loaded) {
         let read = Settings::read(game);
         with(|s| {
@@ -2326,7 +2298,7 @@ pub fn frame(game: &mut Game<'_>) {
         known
     } else {
         let base = world_key(game);
-        let seed = game.remote.as_ref().map_or(0, |r| r.hashed_seed);
+        let seed = 0;
         let known = with(|s| match &s.key_memo {
             Some((b, sd, k)) if *b == base && *sd == seed => Some(k.clone()),
             _ => None,
@@ -2338,8 +2310,8 @@ pub fn frame(game: &mut Game<'_>) {
         })
     };
     let open = ours(game);
-    let gui = game.native_client_state().map(|c| c.gui_size);
-    let radius = (game.settings.render_distance as i32).clamp(2, 16);
+    let gui = game.gui_size();
+    let radius = game.render_distance().clamp(2, 16);
     let center = (
         (player.x.floor() as i32) >> 4,
         (player.z.floor() as i32) >> 4,
@@ -2348,18 +2320,16 @@ pub fn frame(game: &mut Game<'_>) {
     let head = (player.y + 1.62).floor() as i32;
     let (bx, bz) = (player.x.floor() as i32, player.z.floor() as i32);
     let underground =
-        player.dimension == "minecraft:the_nether" || game.world.light(bx, head, bz) >> 4 == 0;
+        player.dimension == "minecraft:the_nether" || game.sky_light([bx, head, bz]) == Some(0);
     // The Nether and the End have no day and night.
     let sky = if player.dimension == "minecraft:the_nether" || player.dimension == "minecraft:the_end"
     {
         DAY
     } else {
-        sky_level(game.world.day_time)
+        sky_level(game.day_time())
     };
     // The camera of the frame before, between ticks, else the player's place at the tick.
-    let mini_at = game
-        .locator_camera
-        .map_or((player.x, player.z, player.yaw), |(at, yaw, _, _)| (at[0], at[2], yaw));
+    let mini_at = game.camera_at().unwrap_or((player.x, player.z, player.yaw));
     let upload = with(|s| {
         s.player = (player.x, player.y, player.z, player.yaw);
         s.mini_at = mini_at;
@@ -2368,9 +2338,9 @@ pub fn frame(game: &mut Game<'_>) {
             s.alive_at = (player.x, player.y, player.z);
         }
         if let Some(gui) = gui {
-            s.gui = (gui[0], gui[1]);
+            s.gui = gui;
         }
-        s.switch_world(&key, player.dimension);
+        s.switch_world(&key, &player.dimension);
         // A dot every few blocks of the way.
         let moved = s
             .trail
@@ -2416,6 +2386,9 @@ pub fn frame(game: &mut Game<'_>) {
             None
         };
         // Looking at the map, or cut at the player's height: every frame; else every third.
+        let Some(mut src) = game.source(born()) else {
+            return None;
+        };
         s.scan_tick = s.scan_tick.wrapping_add(1);
         let scan_now = open || live.is_some() || s.scan_tick % 3 == 0;
         if scan_now {
@@ -2424,11 +2397,10 @@ pub fn frame(game: &mut Game<'_>) {
         s.other.load_step(LOAD_BUDGET);
         if !reading && s.log_read {
             s.log_read = false;
-            log::info!("World Map: {} explored chunks read", s.map.loading().1);
+            log::info(&format!("World Map: {} explored chunks read", s.map.loading().1));
         }
         s.map.update(
-            &game.world,
-            game.res.facts(),
+            &mut src,
             center,
             radius,
             if open {
@@ -2444,7 +2416,7 @@ pub fn frame(game: &mut Game<'_>) {
         }
         s.waiting = if open && s.view_layer == scan_layer.map_or(SURFACE, |c| c.0) {
             s.map
-                .pending(&game.world, center, radius, s.view_layer, 96)
+                .pending(&mut src, center, radius, s.view_layer, 96)
         } else {
             Vec::new()
         };
@@ -2470,12 +2442,8 @@ pub fn frame(game: &mut Game<'_>) {
             && s.players_at.elapsed() >= Duration::from_millis(250)
     });
     if want_players {
-        let list: Vec<(String, [f64; 3])> = game
-            .native_client_entities()
-            .into_iter()
-            .filter(|e| e.alive && !e.invisible)
-            .filter_map(|e| e.player_name.map(|name| (name, e.position)))
-            .collect();
+        let reach = f64::from(radius * 16 + 16);
+        let list = game.other_players([player.x, player.y, player.z], reach);
         with(|s| {
             s.players = list;
             s.players_at = Instant::now();
@@ -2502,7 +2470,18 @@ pub fn frame(game: &mut Game<'_>) {
     if let Some(command) = with(|s| s.pending.take()) {
         game.native_mod_screen_close(ID);
         if let Err(e) = game.native_send_chat(&command) {
-            log::warn!("World Map: could not send {command}: {e}");
+            log::warn(&format!("World Map: could not send {command}: {e}"));
+        }
+    }
+}
+
+/// The map's keys while playing, as the game counts their presses (Options > Controls).
+pub fn keys_frame(game: &mut Game<'_>) {
+    for name in ["minimap", "minimap_zoom", KEY_NAME] {
+        if game.consume_click(name) {
+            let default = KEYS.iter().find(|k| k.0 == name).map_or("", |k| k.2);
+            let bound = game.native_mod_key(ID, name, default);
+            key(game, &bound, true);
         }
     }
 }
@@ -2644,7 +2623,7 @@ pub fn pressed(game: &Game<'_>, screen: &NativeScreenView<'_>, button: i32, canc
                             }
                             s.wp_dirty = true;
                         }
-                        Some(ListRow::Item(i)) => {
+                        Some(ListRow::Waypoint(i)) => {
                             if button == 0 {
                                 let w = &s.waypoints[i];
                                 s.cx = f64::from(w.x) + 0.5;
@@ -2877,99 +2856,6 @@ fn letter_of(key: &str) -> Option<char> {
     let mut chars = key.strip_prefix("key.keyboard.")?.chars();
     let letter = chars.next()?;
     chars.next().is_none().then_some(letter)
-}
-
-/// A click on a button of the mod's page: a Reset of Key Binds is 1000 + the
-/// key's place, and puts the key's default back.
-pub fn settings_click(game: &mut Game<'_>, mod_id: &str, button: usize) {
-    if mod_id != ID {
-        return;
-    }
-    if button < 1000 {
-        // The two after the switches take the minimap's corner and size round.
-        if button == SETTINGS.len() || button == SETTINGS.len() + 1 {
-            let mut settings = with(|s| s.settings);
-            let (key, value) = if button == SETTINGS.len() {
-                settings.corner = (settings.corner + 1) % MINI_CORNERS.len() as u8;
-                ("minimap_corner", settings.corner)
-            } else {
-                settings.size = (settings.size + 1) % MINI_SIZES.len() as u8;
-                ("minimap_size", settings.size)
-            };
-            game.native_set_setting(ID, key, &value.to_string());
-            with(|s| {
-                s.settings = settings;
-                s.settings_loaded = true;
-                s.slot = 0;
-            });
-            return;
-        }
-        // A switch of the settings page.
-        let mut settings = with(|s| s.settings);
-        if let Some((key, _)) = SETTINGS.get(button) {
-            let on = !settings.get(button);
-            settings.set(button, on);
-            game.native_set_setting(ID, key, if on { "true" } else { "false" });
-            with(|s| {
-                s.settings = settings;
-                s.settings_loaded = true;
-            });
-        }
-        return;
-    }
-    if let Some(key) = KEYS.get(button - 1000) {
-        game.native_set_mod_key(ID, key.0, None);
-    }
-}
-
-/// The labels of the settings page's switches.
-pub fn settings_page(game: &mut Game<'_>, mod_id: &str, buttons: &mut Vec<String>) {
-    if mod_id != ID {
-        return;
-    }
-    let ru = game.settings.language.starts_with("ru");
-    let settings = Settings::read(game);
-    for (i, (_, label)) in SETTINGS.iter().enumerate() {
-        let name = if ru { ru_text(label).unwrap_or(label) } else { label };
-        let state = match (settings.get(i), ru) {
-            (true, true) => "ВКЛ",
-            (false, true) => "ВЫКЛ",
-            (true, false) => "ON",
-            (false, false) => "OFF",
-        };
-        buttons.push(format!("{name}: {state}"));
-    }
-    let corner = MINI_CORNERS[usize::from(settings.corner).min(MINI_CORNERS.len() - 1)];
-    let size = MINI_SIZE_NAMES[usize::from(settings.size).min(MINI_SIZE_NAMES.len() - 1)];
-    let word = |text: &str| -> String {
-        if ru { ru_text(text).unwrap_or(text).to_owned() } else { text.to_owned() }
-    };
-    buttons.push(format!("{}: {}", word("Minimap corner"), word(corner)));
-    buttons.push(format!("{}: {}", word("Minimap size"), word(size)));
-}
-
-/// How the mod is listed in Options > Mods: title, description and keys, in the
-/// game's language.
-pub fn listing(game: &Game<'_>) -> (String, String, Vec<[String; 3]>) {
-    let ru = game.settings.language.starts_with("ru");
-    let title = if ru {
-        format!("Карта мира {VERSION}")
-    } else {
-        format!("{NAME} {VERSION}")
-    };
-    let description = if ru {
-        "Полноэкранная карта всего, что вы исследовали, с запоминанием между сеансами: пещерные слои, метки, телепорт, экспорт в PNG."
-    } else {
-        DESCRIPTION
-    };
-    let keys = KEYS
-        .iter()
-        .map(|k| {
-            let label = if ru { ru_text(k.1).unwrap_or(k.1) } else { k.1 };
-            [k.0.to_owned(), label.to_owned(), k.2.to_owned()]
-        })
-        .collect();
-    (title, description.to_owned(), keys)
 }
 
 /// A key went down on the map screen.
@@ -3670,7 +3556,7 @@ pub fn draw(game: &Game<'_>, batch: &mut HudBatch, screen: &NativeScreenView<'_>
                     game.native_fill(batch, [r[0] + 2.0, y, r[2] - 2.0, 13.0], HOT);
                 }
                 let i = match row {
-                    ListRow::Item(i) => *i,
+                    ListRow::Waypoint(i) => *i,
                     ListRow::Group(group) => {
                         // A heading: a box that is filled when the group is shown.
                         let hidden = s.hidden_groups.contains(group);
@@ -4067,43 +3953,10 @@ struct Cam {
     dimension: String,
 }
 
-/// The game hands the camera to mods only when it has any registered, and a native mod may be
-/// the only one: then it is worked out here as the game does it.
-fn camera_of(game: &Game<'_>, gw: f32, gh: f32) -> Option<Cam> {
-    if let Some(cam) = game.native_camera() {
-        return Some(Cam {
-            position: cam.position,
-            view: cam.view,
-            projection: cam.projection,
-            dimension: cam.dimension,
-        });
-    }
-    let dimension = game.native_player()?.dimension.to_string();
-    // The camera of the frame before (the game keeps it for the locator bar): between ticks,
-    // with the game's own turn of the view, as it bobs while walking and shakes when hurt.
-    if let Some((position, yaw, pitch, fov)) = game.locator_camera {
-        let partial = game.clock.camera_fraction() as f32;
-        let view = game.bob_matrix(partial)
-            * game.spinning_matrix(partial)
-            * horizon_client::camera::view_matrix(yaw, pitch);
-        return Some(Cam {
-            position,
-            view: view.to_cols_array(),
-            projection: glam::Mat4::perspective_rh(fov.to_radians(), gw / gh.max(1.0), 4096.0, 0.05)
-                .to_cols_array(),
-            dimension,
-        });
-    }
-    let state = game.native_client_state()?;
-    let position = state.eye_position?;
-    let fov = game.fov_degrees(state.world_partial_tick as f32, position);
-    Some(Cam {
-        position,
-        view: horizon_client::camera::view_matrix(state.yaw, state.pitch).to_cols_array(),
-        projection: glam::Mat4::perspective_rh(fov.to_radians(), gw / gh.max(1.0), 4096.0, 0.05)
-            .to_cols_array(),
-        dimension,
-    })
+/// The camera the world was drawn from (the API's, with the view bobbing and the FOV).
+fn camera_of(game: &Game<'_>, _gw: f32, _gh: f32) -> Option<Cam> {
+    let cam = game.h().camera()?;
+    Some(Cam { position: cam.position, view: cam.view, projection: cam.projection, dimension: cam.dimension })
 }
 
 /// The command the green [Add] of a shared place runs (never typed: the game gives it to the mod
@@ -4117,7 +3970,7 @@ fn pick(en: impl Into<String>, ru_text: impl Into<String>) -> String {
 
 /// A line of the chat from the mod, with its green tag.
 fn chat(game: &mut Game<'_>, line: &str) {
-    game.native_chat(&format!("\u{a7}a[Map] \u{a7}f{line}"));
+    game.native_chat(line);
 }
 
 /// A place somebody shared, as it is in the chat and in what the [Add] runs.
@@ -4195,7 +4048,7 @@ pub fn chat_received(game: &Game<'_>, message: &mut Text) {
     if !game.native_on(ID) {
         return;
     }
-    let plain = message.plain();
+    let plain = super::plain(game, message);
     let Some((start, end, shared)) = parse_shared(&plain) else {
         return;
     };
@@ -4215,25 +4068,17 @@ pub fn chat_received(game: &Game<'_>, message: &mut Text) {
             format!("{sender} поделился меткой «{}» из {from}! ", shared.name),
         )
     };
-    let mut out = Text::literal(said);
-    out.push(Text::styled(
-        pick("[Add]", "[Добавить]"),
-        Style {
-            bold: Some(true),
-            underlined: Some(true),
-            click: Some(ClickEvent::RunCommand(payload)),
-            hover: Some(Box::new(Text::literal(format!(
-                "{} ({} {} {})",
-                pick("Click to add this waypoint to your map", "Нажмите, чтобы добавить метку на карту"),
-                shared.x,
-                shared.y,
-                shared.z
-            )))),
-            ..Style::color(0x55FF55)
-        },
-    ));
+    let hover = format!(
+        "{} ({} {} {})",
+        pick("Click to add this waypoint to your map", "Нажмите, чтобы добавить метку на карту"),
+        shared.x,
+        shared.y,
+        shared.z
+    );
+    let mut out = Text::literal(said).append(super::add_button(pick("[Add]", "[Добавить]"), payload, hover));
     if upto < total {
-        out.push(message.slice(upto, total));
+        let rest: String = plain.chars().skip(upto).collect();
+        out = out.append(Text::literal(rest));
     }
     *message = out;
 }
@@ -4265,30 +4110,6 @@ fn dimension_phrase(dim: &str) -> String {
     }
 }
 
-/// The chat commands the mod owns: the chat box colours and completes `/wp` like the game's own.
-pub fn commands(game: &Game<'_>, commands: &mut Vec<&'static str>) {
-    if game.native_on(ID) && !commands.contains(&"wp") {
-        commands.push("wp");
-    }
-}
-
-/// The chat box's command tree with `/wp`'s words under it (add, del, ...), so that they are
-/// completed and listed as the game's own commands' are. What is typed after them goes to
-/// the mod as it was.
-pub fn extend_tree(mut tree: horizon_client::command::Dispatcher) -> horizon_client::command::Dispatcher {
-    use horizon_client::command::{ArgType, MOD_COMMAND};
-    let Some(wp) = tree.find("wp") else {
-        return tree;
-    };
-    for word in ["add", "del", "rename", "list", "share", "clear", "help"] {
-        let node = tree.literal(wp, word);
-        tree.executes(node, MOD_COMMAND);
-        let args = tree.argument(node, "args", ArgType::Greedy);
-        tree.executes(args, MOD_COMMAND);
-    }
-    tree
-}
-
 /// The mod's own command: the green [Add] of a shared place.
 pub fn command(game: &mut Game<'_>, command: &str, ran: &mut bool) {
     if !game.native_on(ID) {
@@ -4305,7 +4126,7 @@ pub fn command(game: &mut Game<'_>, command: &str, ran: &mut bool) {
         if let Some(say) = with(|s| s.pending.take())
             && let Err(e) = game.native_send_chat(&say)
         {
-            log::warn!("World Map: could not send {say}: {e}");
+            log::warn(&format!("World Map: could not send {say}: {e}"));
         }
         return;
     }
@@ -4370,7 +4191,7 @@ mod tests {
             .iter()
             .map(|r| match r {
                 ListRow::Group(g) => format!("[{g}]"),
-                ListRow::Item(i) => s.waypoints[*i].name.clone(),
+                ListRow::Waypoint(i) => s.waypoints[*i].name.clone(),
             })
             .collect();
         assert_eq!(shape, ["[Base]", "b", "c", "[]", "a"]);
@@ -4379,24 +4200,6 @@ mod tests {
         assert_eq!(s.list_rows().len(), 3);
         s.hidden_groups.insert("Nope".to_owned());
         assert!(s.group_visible(&s.waypoints[0]));
-    }
-
-    #[test]
-    fn a_point_ahead_projects_to_the_middle_of_the_screen() {
-        let view = horizon_client::camera::view_matrix(0.0, 0.0).to_cols_array();
-        let proj = glam::Mat4::perspective_rh(70f32.to_radians(), 16.0 / 9.0, 4096.0, 0.05)
-            .to_cols_array();
-        let project = |p: [f32; 3]| mul(&proj, mul(&view, [p[0], p[1], p[2], 1.0]));
-        // Yaw 0 faces south (+z): ahead is the middle, behind is not in front, and west (-x)
-        // is on the right.
-        let ahead = project([0.0, 0.0, 10.0]);
-        assert!(ahead[3] > 0.0);
-        assert!((ahead[0] / ahead[3]).abs() < 1e-3 && (ahead[1] / ahead[3]).abs() < 1e-3);
-        assert!(project([0.0, 0.0, -10.0])[3] < 0.0);
-        let west = project([-5.0, 0.0, 10.0]);
-        assert!(west[0] / west[3] > 0.1, "{west:?}");
-        let up = project([0.0, 3.0, 10.0]);
-        assert!(up[1] / up[3] > 0.1, "{up:?}");
     }
 
     #[test]
@@ -4459,17 +4262,6 @@ mod tests {
         // The files of 0.6 have no such field: shown.
         let old = parse_waypoint("A\t1\t2\t3\tffffff\tminecraft:overworld\t0\tG", "x").unwrap();
         assert!(!old.hidden);
-    }
-
-    #[test]
-    fn the_chat_tree_gets_wps_words() {
-        let base = horizon_client::command::vanilla::game_dispatcher().with_mod_commands(["wp"]);
-        let tree = extend_tree(base.clone());
-        let wp = tree.find("wp").expect("wp is in the tree");
-        // The words are children of it, and the tree without wp is left as it was.
-        assert!(tree.find("waypoint").is_some());
-        assert_eq!(extend_tree(horizon_client::command::vanilla::game_dispatcher().clone()).find("wp").is_none(), true);
-        let _ = wp;
     }
 
     #[test]

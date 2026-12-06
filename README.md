@@ -1,7 +1,7 @@
 # World Map for Horizon
 
 A full screen map that writes itself as you explore, for [Horizon](https://playhorizon.dev)
-(Minecraft Java Edition 26.3, rewritten in Rust). A native mod.
+(Minecraft Java Edition 26.3, rewritten in Rust). A native mod on Horizon's mod API (no mixins).
 
 > [Русская версия ниже](#world-map-для-horizon)
 
@@ -72,7 +72,7 @@ A full screen map that writes itself as you explore, for [Horizon](https://playh
   whole map exports as a PNG. Switches for the trail, the in-world markers, the death waypoint,
   other players and day and night are on the mod's page in Options > Mods.
 - **Russian** interface when the game is in Russian.
-- **Keys** are in Options > Mods > World Map (rebindable).
+- **Keys** are in Options > Controls > Key Binds, section *World Map* (rebindable).
 
 ## Keys
 
@@ -100,31 +100,37 @@ Use the launcher: *Add from GitHub* with this repository's link (or, once it is 
 then **Horizon**, search *World Map*). Native mods run with your rights: the launcher asks you to trust it and
 builds Horizon with the mod (a few minutes the first time).
 
-Made for Horizon Nightly `fdc87aecdbd116bf1e08adcd062fcbaea8c2e2ca` (Minecraft 26.3). On
-another revision the launcher offers *Build anyway*; it may not build there.
+Made for Horizon Nightly 2026-12-04 (`8c402229c92778294e2a729623355f8427372a3c`, Minecraft 26.3).
+It uses only the mod API and carries `uses.json`, so the launcher also builds it on later
+Nightlies where the API items it uses haven't changed.
 
 ## Files
 
 `config/worldmap/<world>/` in the game folder: `<dimension>/r.X.Z.bin` (explored chunks of
 the surface, 32 x 32 chunks a file), `<dimension>/c.<layer>.X.Z.bin` (cave layers) and
 `waypoints.txt` (one waypoint a line, tab separated). A single player world is kept under
-its name (`sp-<name>`), a server under its address (`mp-<address>`). Exports go to
+its save folder (`sp-<folder>`), a server under its address (`mp-<address>`). Exports go to
 `exports/` beside them.
 
 ## Build from source
 
-`mod/` is a Horizon native mod bundle (`horizon-mixin.toml` and Rust helpers). Pack it:
+`mod/` is a native mod on the mod API (`horizon-mod.toml`, `Cargo.toml`, `src/`). With
+`cargo-horizon-mod` (from the Horizon repository):
 
-    python tools/pack.py        # dist/worldmap-<version>.hnmod
+    cd mod
+    cargo horizon-mod build      # target/horizon-mod/worldmap.hmod, with uses.json
+    cargo horizon-mod check target/horizon-mod/worldmap.hmod
 
-and install the `.hnmod`, or `horizon-launcher native-build mod --instance <name> --trust-native-code`.
+and put the `.hmod` in the instance's `horizon-native-mods/`, then Mods > Build in the launcher.
 
 ## How it works
 
-Hooks: a module added to the minimap's file (`core.rs`) reuses its column scan and map
-colours to keep the explored map; a module in `game.rs` (`runtime.rs`) holds the screen, the
-waypoints and the markers; the mod screen (`native_mod_screen_open`) and image
-(`native_mod_image`) of Horizon draw it.
+`scan.rs` reads the terrain column by column through the mod API with the map item's colour
+rules; `map_core.rs` keeps the explored map on disk; `runtime.rs` holds the screen, the
+waypoints and the markers; `lib.rs` connects them to the game's hooks. The map is drawn from
+the mod's own dynamic texture (`worldmap:view`), so it doesn't share an image slot with other
+mods. Settings use the game's mod page (`register_setting`), keys the game's Key Binds
+(`register_key_mapping`), and `/wp` the game's client commands.
 
 ## Support
 
@@ -135,8 +141,7 @@ waypoints and the markers; the mod screen (`native_mod_screen_open`) and image
 
 ## Credits and licence
 
-MIT, see [LICENSE](LICENSE). Built on [Horizon](https://github.com/horizon-rust/horizon) (MIT)
-and [horizon-mixins](https://github.com/horizon-rust/horizon-mixins) (MIT). Not affiliated
+MIT, see [LICENSE](LICENSE). Built on [Horizon](https://github.com/horizon-rust/horizon) (MIT). Not affiliated
 with Mojang, Microsoft or the authors of other map mods. No code, texture or text of any
 other map mod is used here; the interface and the file formats are this mod's own.
 
@@ -150,7 +155,7 @@ other map mod is used here; the interface and the file formats are this mod's ow
 </p>
 
 Полноэкранная карта, которая рисуется сама по мере исследования, для
-[Horizon](https://playhorizon.dev) (Minecraft Java Edition 26.3 на Rust). Нативный мод.
+[Horizon](https://playhorizon.dev) (Minecraft Java Edition 26.3 на Rust). Нативный мод на mod API Horizon (без миксинов).
 
 ## Возможности
 
@@ -196,14 +201,15 @@ other map mod is used here; the interface and the file formats are this mod's ow
 Моды, затем **Horizon**, поиск *World Map*). Нативные моды работают с вашими правами: лаунчер просит довериться моду и
 собирает Horizon вместе с ним (в первый раз несколько минут).
 
-Мод сделан для Horizon Nightly `fdc87aecdbd116bf1e08adcd062fcbaea8c2e2ca` (Minecraft 26.3).
-На другой версии лаунчер предложит *Build anyway*, но сборка может не пройти.
+Мод сделан для Horizon Nightly 2026-12-04 (`8c402229c92778294e2a729623355f8427372a3c`, Minecraft 26.3).
+Он использует только mod API и несёт `uses.json`, поэтому лаунчер соберёт его и на следующих
+Nightly, если нужные ему части API не изменились.
 
 ## Файлы и лицензия
 
 Карты лежат в `config/worldmap/<мир>/` в папке игры. Одиночный мир хранится под своим
 названием, сервер под своим адресом. Лицензия MIT, см. [LICENSE](LICENSE). Мод построен на
-Horizon (MIT) и horizon-mixins (MIT) и не связан с Mojang, Microsoft и авторами других
+Horizon (MIT) и не связан с Mojang, Microsoft и авторами других
 карт. Кода, текстур и текстов других модов карты здесь нет: интерфейс и форматы файлов
 свои.
 

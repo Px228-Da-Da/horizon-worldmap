@@ -12,13 +12,13 @@ A full screen map that writes itself as you explore, for Horizon, with a minimap
 - **`/wp` commands:** add, del, rename, list, clear, share.
 - **Also:** dimensions button, waypoint list with search, biome under the pointer, go to coordinates, chunk grid, PNG export, Russian interface.
 
-Open it with **M**. Keys are in Options > Mods > World Map, all rebindable.
+Open it with **M**. Keys are in Options > Controls > Key Binds (World Map), all rebindable; settings in Options > Mods > World Map.
 
 **What it does and doesn't do:** it reads the chunks the game has loaded around you and the game's own state, draws on its own screen, and keeps files in `config/worldmap/` (the explored chunks and the waypoints). It sends nothing to any server except the chat line you choose to share.
 
 **Support the author:** [donatello.to/luminaaa](https://donatello.to/luminaaa)
 
-**Native mod, pinned** to Horizon Nightly `fdc87ae` (Minecraft 26.3): it reuses the minimap's colour scan, so it builds on that revision.
+**Native mod on the mod API** (no mixins), made for Horizon Nightly 2026-12-04 (`8c40222`, Minecraft 26.3). It carries `uses.json`, so it also builds on later Nightlies where the API it uses is unchanged.
 """
 authors = ["Px228-Da-Da"]
 license = "MIT"
